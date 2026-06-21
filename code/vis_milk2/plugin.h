@@ -29,6 +29,8 @@ OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #ifndef __NULLSOFT_DX9_EXAMPLE_PLUGIN_H__
 #define __NULLSOFT_DX9_EXAMPLE_PLUGIN_H__ 1
+#define UMA_FRAME_COUNT 121
+#define UMA_FPS 30
 
 #include "pluginshell.h"
 #include "md_defines.h"
@@ -61,6 +63,26 @@ typedef struct
     float   fWave[2][576];
     float   fSpecLeft[MY_FFT_SAMPLES];
 } td_mysounddata;
+
+typedef enum
+{
+    DANCE_2POINT,
+    DANCE_3POINT,
+} DanceType;
+
+typedef struct
+{
+    DanceType	type;
+    float		points[3];
+    int			currentPoint;
+    int			direction;
+    float		currentX;
+    float		targetX;
+    float		lerpSpeed;
+    float		lastBass;
+    float		beatThreshold;
+    bool		onBeat;
+} UmaDancer;
 
 typedef struct
 {
@@ -368,6 +390,11 @@ public:
 
         D3DXVECTOR4 m_rand_frame;  // 4 random floats (0..1); randomized once per frame; fed to pixel shaders.
 
+        LPDIRECT3DTEXTURE9 m_umaFrames[UMA_FRAME_COUNT];
+        int         m_umaCurrentFrame;
+        float       m_umaFrameTimer;
+        bool        m_umaLoaded;
+
         // RUNTIME SETTINGS THAT WE'VE ADDED
         float       m_prev_time;
         bool		m_bTexSizeWasAutoPow2;
@@ -379,6 +406,8 @@ public:
         float		m_fPresetStartTime;
         float		m_fNextPresetTime;
         float       m_fSnapPoint;
+        float       m_lastBassValue;
+        UmaDancer   m_umaDancer;
         CState		*m_pState;				// points to current CState
         CState		*m_pOldState;			// points to previous CState
         CState		*m_pNewState;			// points to the coming CState - we're not yet blending to it b/c we're still compiling the shaders for it!
@@ -607,6 +636,11 @@ public:
 	    void		KillSprite(int iSlot);
         void        DoCustomSoundAnalysis();
         void        DrawMotionVectors();
+
+        void        LoadUmaSprite();
+        void        InitUmaDancer(UmaDancer& d, DanceType type);
+        void        UpdateUmaDancer(UmaDancer& d, float deltaTime, float bass);
+        void        RenderUmaSprite(float deltaTime, float bass);
 
         bool        LoadShaders(PShaderSet* sh, CState* pState, bool bTick);
         void        UvToMathSpace(float u, float v, float* rad, float* ang);

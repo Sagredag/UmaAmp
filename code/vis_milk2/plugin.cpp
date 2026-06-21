@@ -1093,6 +1093,12 @@ void CPlugin::MyPreInitialize()
     m_lpDDSTitle			= NULL;
     m_nTitleTexSizeX        = 0;
     m_nTitleTexSizeY        = 0;
+    for (int umaFrame = 0; umaFrame < UMA_FRAME_COUNT; ++umaFrame)
+        m_umaFrames[umaFrame] = NULL;
+    m_umaCurrentFrame = 0;
+    m_umaFrameTimer = 0.0f;
+    m_umaLoaded = false;
+    m_lastBassValue = 0.0f;
 	m_verts					= NULL;
 	m_verts_temp            = NULL;
 	m_vertinfo				= NULL;
@@ -1136,6 +1142,14 @@ void CPlugin::MyPreInitialize()
     if (p) *(p+1) = 0;
    	swprintf(m_szMsgIniFile, L"%s%s", szConfigDir, MSG_INIFILE );
 	swprintf(m_szImgIniFile, L"%s%s", szConfigDir, IMG_INIFILE );
+
+    // === UMA INIT ===
+    m_umaLoaded = false;
+    m_umaCurrentFrame = 0;
+    m_umaFrameTimer = 0.0f;
+    m_lastBassValue = 0.0f;
+    LoadUmaSprite();
+    InitUmaDancer(m_umaDancer, DANCE_3POINT); // o DANCE_2POINT
 }
 
 //----------------------------------------------------------------------
@@ -3787,6 +3801,12 @@ void CPlugin::CleanUpMyDX9Stuff(int final_cleanup)
         }
     m_textures.clear();
 
+    for (int umaFrame = 0; umaFrame < UMA_FRAME_COUNT; ++umaFrame)
+        SafeRelease(m_umaFrames[umaFrame]);
+    m_umaLoaded = false;
+    m_umaCurrentFrame = 0;
+    m_umaFrameTimer = 0.0f;
+
     // DON'T RELEASE blur textures - they were already released because they're in m_textures[].
     #if (NUM_BLUR_TEX>0)
         for (i=0; i<NUM_BLUR_TEX; i++)
@@ -3994,6 +4014,9 @@ void CPlugin::MyRenderFn(int redraw)
             LoadPresetTick();
         }
     }
+
+    // === UMA RENDER ===
+    RenderUmaSprite(1.0f / GetFps(), m_lastBassValue);
 
     LeaveCriticalSection(&g_cs);
 }
@@ -8856,4 +8879,181 @@ void CPlugin::GetSongTitle(wchar_t *szSongTitle, int nSize)
     //}
     emulatedWinampSongTitle = "";
     lstrcpynW(szSongTitle, AutoWide(emulatedWinampSongTitle.c_str(), CP_UTF8), nSize);
+}
+
+void CPlugin::LoadUmaSprite()
+{
+    if (m_umaLoaded)
+        return;
+
+    IDirect3DDevice9* device = GetDevice();
+    if (!device)
+        return;
+
+    char basePath[MAX_PATH * 2] = {0};
+    WideCharToMultiByte(CP_ACP, 0, m_szMilkdrop2Path, -1, basePath, sizeof(basePath), NULL, NULL);
+
+    bool allLoaded = true;
+    for (int i = 0; i < UMA_FRAME_COUNT; ++i)
+    {
+        SafeRelease(m_umaFrames[i]);
+
+        char path[MAX_PATH * 2];
+        sprintf(path, "%sresources\\Milkdrop2\\src\\sprites\\sky\\frame_%04d.png", basePath, i);
+
+        HRESULT hr = D3DXCreateTextureFromFileExA(
+            device,
+            path,
+            D3DX_DEFAULT,
+            D3DX_DEFAULT,
+            1,
+            0,
+            D3DFMT_A8R8G8B8,
+            D3DPOOL_MANAGED,
+            D3DX_FILTER_NONE,
+            D3DX_FILTER_NONE,
+            0,
+            NULL,
+            NULL,
+            &m_umaFrames[i]);
+
+        if (FAILED(hr))
+        {
+            m_umaFrames[i] = NULL;
+            allLoaded = false;
+        }
+    }
+
+    m_umaCurrentFrame = 0;
+    m_umaFrameTimer = 0.0f;
+    m_umaLoaded = allLoaded;
+}
+
+void CPlugin::InitUmaDancer(UmaDancer& d, DanceType type)
+{
+    d.type = type;
+    d.points[0] = 0.25f;
+    d.points[1] = 0.75f;
+    d.points[2] = 0.50f;
+
+    if (type == DANCE_3POINT)
+    {
+        d.points[0] = 0.20f;
+        d.points[1] = 0.50f;
+        d.points[2] = 0.80f;
+    }
+
+    d.currentPoint = 0;
+    d.direction = 1;
+    d.currentX = d.points[0];
+    d.targetX = d.points[0];
+    d.lerpSpeed = 6.0f;
+    d.lastBass = 0.0f;
+    d.beatThreshold = 1.25f;
+    d.onBeat = false;
+}
+
+void CPlugin::UpdateUmaDancer(UmaDancer& d, float deltaTime, float bass)
+{
+    const bool bassHigh = (bass >= d.beatThreshold);
+    const bool beatNow = bassHigh && (d.lastBass < d.beatThreshold);
+
+    if (beatNow)
+    {
+        d.onBeat = true;
+
+        if (d.type == DANCE_2POINT)
+        {
+            d.currentPoint = (d.currentPoint + 1) % 2;
+        }
+        else
+        {
+            d.currentPoint += d.direction;
+            if (d.currentPoint >= 2)
+            {
+                d.currentPoint = 2;
+                d.direction = -1;
+            }
+            else if (d.currentPoint <= 0)
+            {
+                d.currentPoint = 0;
+                d.direction = 1;
+            }
+        }
+
+        d.targetX = d.points[d.currentPoint];
+    }
+    else if (!bassHigh)
+    {
+        d.onBeat = false;
+    }
+
+    d.lastBass = bass;
+
+    float blend = d.lerpSpeed * deltaTime;
+    if (blend > 1.0f)
+        blend = 1.0f;
+    d.currentX += (d.targetX - d.currentX) * blend;
+}
+
+void CPlugin::RenderUmaSprite(float deltaTime, float bass)
+{
+    if (!m_umaLoaded)
+        LoadUmaSprite();
+
+    if (!m_umaLoaded)
+        return;
+
+    IDirect3DDevice9* device = GetDevice();
+    if (!device)
+        return;
+
+    if (!m_umaFrames[m_umaCurrentFrame])
+        return;
+
+    UpdateUmaDancer(m_umaDancer, deltaTime, bass);
+
+    const float frameDuration = 1.0f / UMA_FPS;
+    m_umaFrameTimer += deltaTime;
+    while (m_umaFrameTimer >= frameDuration)
+    {
+        m_umaFrameTimer -= frameDuration;
+        m_umaCurrentFrame = (m_umaCurrentFrame + 1) % UMA_FRAME_COUNT;
+    }
+
+    D3DSURFACE_DESC desc;
+    if (FAILED(m_umaFrames[m_umaCurrentFrame]->GetLevelDesc(0, &desc)))
+        return;
+
+    const int screenW = GetWidth();
+    const int screenH = GetHeight();
+    const float spriteW = (float)desc.Width;
+    const float spriteH = (float)desc.Height;
+    const float centerX = m_umaDancer.currentX * (float)screenW;
+    const float posX = centerX - spriteW * 0.5f;
+    const float posY = (float)screenH - spriteH;
+
+    struct TLVERTEX
+    {
+        float x, y, z, rhw;
+        DWORD color;
+        float u, v;
+    };
+
+    TLVERTEX vertices[4] =
+    {
+        { posX,               posY,               0.0f, 1.0f, 0xFFFFFFFF, 0.0f, 0.0f },
+        { posX + spriteW,     posY,               0.0f, 1.0f, 0xFFFFFFFF, 1.0f, 0.0f },
+        { posX,               posY + spriteH,     0.0f, 1.0f, 0xFFFFFFFF, 0.0f, 1.0f },
+        { posX + spriteW,     posY + spriteH,     0.0f, 1.0f, 0xFFFFFFFF, 1.0f, 1.0f },
+    };
+
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    device->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+    device->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+    device->SetTexture(0, m_umaFrames[m_umaCurrentFrame]);
+    device->SetFVF(D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1);
+    device->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, vertices, sizeof(TLVERTEX));
+    device->SetTexture(0, NULL);
+    device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
 }

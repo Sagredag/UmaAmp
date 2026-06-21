@@ -481,6 +481,7 @@ void CPlugin::LoadPerFrameEvallibVars(CState* pState)
 	*pState->var_pf_time		= (double)(GetTime() - m_fStartTime);
 	*pState->var_pf_fps         = (double)GetFps();
 	*pState->var_pf_bass		= (double)mysound.imm_rel[0];
+	m_lastBassValue = (float)mysound.imm_rel[0];
 	*pState->var_pf_mid			= (double)mysound.imm_rel[1];
 	*pState->var_pf_treb		= (double)mysound.imm_rel[2];
 	*pState->var_pf_bass_att	= (double)mysound.avg_rel[0];
