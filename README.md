@@ -315,3 +315,5 @@ MilkDropPanel is called for the Options/Donate/About box.
 ★ <ins>19/03/2023 : Version 3.1 : stable.</ins><br/><br/>
 
 ★ <ins>03/03/2023 : Version 3.0 : alpha, pretty unstable.</ins>
+#   U m a A m p  
+ 
